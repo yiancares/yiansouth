@@ -130,6 +130,11 @@ textarea.f{min-height:84px;resize:vertical;}
 .toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 18px;border-radius:12px;z-index:400;font-weight:700;opacity:0;transition:.25s;pointer-events:none;max-width:90vw;text-align:center;}
 .toast.show{opacity:1;}
 .toast.err{background:var(--coral-deep);}
+#last-sent{position:fixed;left:50%;transform:translateX(-50%);bottom:78px;z-index:150;background:#fff;border:2px solid #2BB3AA;border-radius:14px;box-shadow:0 6px 20px rgba(0,0,0,.15);padding:8px 10px;display:none;align-items:center;gap:8px;width:min(94vw,520px);font-size:.88rem;font-weight:700;}
+#last-sent span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+#share-sheet{position:fixed;inset:0;z-index:300;background:rgba(20,24,31,.55);display:none;align-items:flex-end;justify-content:center;}
+#share-sheet .box{background:#fff;width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:18px 18px 28px;}
+#share-sheet .bigbtn{display:block;width:100%;text-align:center;border:0;border-radius:14px;padding:14px;font-size:1.05rem;font-weight:800;margin-top:10px;text-decoration:none;}
 /* ---------- 列印版（仿紙本救護紀錄表） ---------- */
 .paper{font-family:"Noto Sans TC",sans-serif;color:#000;font-size:12px;line-height:1.45;}
 .paper h1{text-align:center;font-size:20px;letter-spacing:8px;margin:0 0 2px;font-family:"Noto Serif TC";}
@@ -327,7 +332,7 @@ textarea.f{min-height:84px;resize:vertical;}
     <div class="mbar">
       <b id="m-title"></b><span class="sp"></span>
       <button class="btn small" id="m-edit" onclick="editCurrent()">修改</button>
-      <button class="btn small primary" id="m-pdf" onclick="pdfCurrent()">下載 PDF</button>
+      <button class="btn small primary" id="m-pdf" onclick="pdfCurrent()">📤 PDF／傳 LINE</button>
       <button class="btn small" onclick="printCurrent()">列印</button>
       <button class="btn small warm" id="m-void" onclick="voidCurrent()">作廢</button>
       <button class="btn small" onclick="closeModal()">關閉</button>
@@ -336,6 +341,16 @@ textarea.f{min-height:84px;resize:vertical;}
   </div>
 </div>
 <div class="toast" id="toast"></div>
+<div id="last-sent"><span id="ls-text"></span><button class="btn small primary" id="ls-btn" onclick="sharePdfById(LAST_ID,this)">📤 PDF 傳 LINE</button><button class="btn small" onclick="$('last-sent').style.display='none'">✕</button></div>
+<div id="share-sheet" onclick="if(event.target===this)closeShare()"><div class="box">
+  <b style="font-size:1.05rem">✔ PDF 已做好</b>
+  <div id="sh-name" style="font-size:.85rem;color:#5B6472;margin-top:4px;word-break:break-all"></div>
+  <button class="bigbtn" id="sh-share" style="background:#06C755;color:#fff" onclick="doShare()">📤 傳到 LINE／分享</button>
+  <a class="bigbtn" id="sh-open" style="background:#EEF9F8;color:#1F9E97" target="_blank">📄 開啟 PDF</a>
+  <a class="bigbtn" id="sh-dl" style="background:#F3F5F8;color:#2C3340">⬇ 存到手機／電腦</a>
+  <div id="sh-hint" style="font-size:.82rem;color:#8A5A12;margin-top:10px"></div>
+  <button class="bigbtn" style="background:none;color:#5B6472" onclick="closeShare()">關閉</button>
+</div></div>
 
 <script>
 const GAS_URL = "https://script.google.com/macros/s/AKfycbyGv6f0CgUNkSf5aVNWtf5s4xnmwNRdAHVVM57L4TKc6JQ7i8ImVsFclrE-T0Vv5Ei7/exec";
@@ -719,6 +734,7 @@ async function submitRecord(batch){
     try{ if(r.station) localStorage.setItem("yian_punch_station_"+DATA_KEY,r.station); }catch(e){}
     const wasEdit=!!editingId;
     msg.textContent=`✔ ${wasEdit?"已更新":"已送出"}：${res.id}（${r.patient.name}）`;
+    showLastSent(res.id,r.patient.name);
     if(wasEdit){ toast("已更新 "+res.id); newForm(); showTab("list"); return true; }
     clearTimeout(draftTimer);
     DRAFTS=DRAFTS.filter(x=>x.did!==curDid); persistDrafts(); curDid=null;
@@ -934,16 +950,48 @@ async function papersToPDF(details,filename,onProgress){
       }
       if(onProgress) onProgress(i+1,details.length);
     }
-    pdf.save(filename);
+    const blob=pdf.output("blob");
+    showShare(blob,filename);
   }finally{ host.remove(); }
 }
+/* ===== 分享／下載 PDF（手機可直接傳到 LINE） ===== */
+let SHARE=null;
+const IN_LINE=/\bLine\//i.test(navigator.userAgent);
+function showShare(blob,filename){
+  if(SHARE&&SHARE.url) URL.revokeObjectURL(SHARE.url);
+  const file=new File([blob],filename,{type:"application/pdf"}), url=URL.createObjectURL(blob);
+  SHARE={file,url,filename};
+  const canShare=!!(navigator.canShare&&navigator.canShare({files:[file]}));
+  $("sh-name").textContent=filename;
+  $("sh-share").style.display=canShare?"block":"none";
+  $("sh-open").href=url; $("sh-dl").href=url; $("sh-dl").download=filename;
+  let hint="";
+  if(IN_LINE) hint=`你現在是在 LINE 裡面開網頁，LINE 不能直接存檔。請按 <a href="${location.pathname}?openExternalBrowser=1" style="color:#1F9E97;font-weight:800">用 Safari／Chrome 開啟</a>，再按一次 PDF 就能傳到 LINE。`;
+  else if(!canShare) hint="這台手機的瀏覽器不支援直接分享：請按「開啟 PDF」，再用畫面上的分享鍵傳到 LINE。";
+  $("sh-hint").innerHTML=hint;
+  $("share-sheet").style.display="flex";
+}
+async function doShare(){
+  if(!SHARE) return;
+  try{ await navigator.share({files:[SHARE.file],title:SHARE.filename}); closeShare(); }
+  catch(e){ if(e&&e.name==="AbortError") return; toast("無法直接分享，請改按「開啟 PDF」",true); }
+}
+function closeShare(){ $("share-sheet").style.display="none"; }
 function safeName(s){ return String(s||"").replace(/[\\/:*?"<>|#&'\s]+/g,"_").slice(0,60); }
 async function pdfCurrent(){
   const d=currentDetail; if(!d) return;
   const b=$("m-pdf"); b.disabled=true; b.textContent="產生中…";
-  try{ await papersToPDF([d],"救護紀錄_"+safeName(d.record.id)+"_"+safeName(d.record.patient.name)+".pdf"); toast("PDF 已下載"); }
+  try{ await papersToPDF([d],"救護紀錄_"+safeName(d.record.id)+"_"+safeName(d.record.patient.name)+".pdf"); }
   catch(e){ toast("PDF 產生失敗，請確認網路後再試",true); }
-  finally{ b.disabled=false; b.textContent="下載 PDF"; }
+  finally{ b.disabled=false; b.textContent="📤 PDF／傳 LINE"; }
+}
+let LAST_ID=null;
+function showLastSent(id,name){ LAST_ID=id; $("ls-text").textContent="✔ 已存："+id+"（"+(name||"")+"）"; $("last-sent").style.display="flex"; }
+async function sharePdfById(id,b){
+  if(b){ b.disabled=true; b.textContent="產生中…"; }
+  try{ const d=await api({action:"rescueGet",token:CRED.token,id}); await papersToPDF([d],"救護紀錄_"+safeName(d.record.id)+"_"+safeName(d.record.patient.name)+".pdf"); }
+  catch(e){ if(!authErr(e)) toast("PDF 產生失敗，請確認網路後再試",true); }
+  finally{ if(b){ b.disabled=false; b.textContent="📤 PDF 傳 LINE"; } }
 }
 async function exportPDFAll(){
   const rows=filtered().filter(x=>x.status!=="作廢");
@@ -958,7 +1006,7 @@ async function exportPDFAll(){
     await Promise.all([worker(),worker(),worker()]);
     details.sort((a,c)=>String(a.record.id).localeCompare(String(c.record.id)));
     await papersToPDF(details,"救護紀錄_"+safeName($("flt-month").value||"全部")+"_"+rows.length+"筆.pdf",(i,n)=>b.textContent=`產生 PDF ${i}/${n}`);
-    toast(`已匯出 ${rows.length} 筆`);
+
   }catch(e){ if(!authErr(e)) toast("匯出失敗，請確認網路後再試",true); }
   finally{ b.disabled=false; b.textContent="匯出 PDF"; }
 }
