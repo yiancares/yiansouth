@@ -2668,6 +2668,7 @@ function renderRules(){
 
 /* ---------- Edit mode ---------- */
 function toggleEdit(){
+  if(!editMode && cloudReady && !lastCloudAt){ toast("雲端資料還沒載入完成，請重新整理網頁後再編輯",true); pullCloud(true).catch(()=>{}); return; }
   editMode=!editMode;
   document.body.classList.toggle("editing",editMode);
   const btn=document.getElementById("edit-toggle"); btn.classList.toggle("warm",editMode);
@@ -3009,7 +3010,13 @@ async function saveToCloud(){
       await api(Object.assign({action:"putImage",key:DATA_KEY,id,data:CLOUD_IMG[id]}, authParams()));
       UPLOADED_IMG.add(id);
     }
-    // 3) 儲存主資料
+    // 3) 儲存前確認：一定要是從雲端載入的版本，而且這段時間沒有別人存過
+    const meta=await api({action:"meta",key:DATA_KEY});
+    if(!lastCloudAt || meta.updatedAt!==lastCloudAt){
+      toast(!lastCloudAt?"還沒載入雲端資料，這次不儲存，請重新整理網頁":"剛剛有人（"+(meta.updatedBy||"其他管理者")+"）也存過，為避免互相覆蓋，這次不儲存。請重新整理後再改",true);
+      return;
+    }
+    // 4) 儲存主資料
     const payloadStr = JSON.stringify(cloudPayload());
     const r=await api(Object.assign({action:"save",key:DATA_KEY,stateJson:payloadStr}, authParams()));
     lastCloudAt=r.updatedAt; renderLastEdit(r.updatedBy, r.updatedAt);
